@@ -1,0 +1,173 @@
+#
+# Flow:
+#   Code change -> PR -> Build stage validates tests/configs
+#   Merge to main -> Build stage validates again -> Deploy stage calls deploy-agent.py
+#   deploy-agent.py loads agents/*/agent-config.json -> SDK creates/versions agents
+#
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - agents/**
+      - tests/**
+      - pyproject.toml
+      - uv.lock
+      - azure-pipelines.yml
+
+pr:
+  branches:
+    include:
+      - main
+  paths:
+    include:
+      - agents/**
+      - tests/**
+      - pyproject.toml
+      - uv.lock
+      - azure-pipelines.yml
+
+parameters:
+  - name: deployAll
+    displayName: Deploy all discovered agents
+    type: boolean
+    default: true
+  - name: agentName
+    displayName: Agent name to deploy when deployAll is false
+    type: string
+    default: copper-signal
+
+variables:
+  pythonVersion: "3.14"
+  uvCacheDir: "$(Pipeline.Workspace)/.uv-cache"
+  azureServiceConnection: "TODO-azure-service-connection"
+
+stages:
+  - stage: Build
+    displayName: Build and Test
+    jobs:
+      - job: Test
+        displayName: Run Unit Tests
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - checkout: self
+
+          - task: UsePythonVersion@0
+            displayName: Use Python $(pythonVersion)
+            inputs:
+              versionSpec: "$(pythonVersion)"
+
+          - task: Cache@2
+            displayName: Cache uv packages
+            inputs:
+              key: 'uv | "$(Agent.OS)" | uv.lock'
+              restoreKeys: |
+                uv | "$(Agent.OS)"
+              path: "$(uvCacheDir)"
+
+          - script: |
+              python -m pip install --upgrade pip uv
+              uv sync --frozen --all-groups
+            displayName: Install dependencies
+            env:
+              UV_CACHE_DIR: "$(uvCacheDir)"
+              UV_LINK_MODE: copy
+
+          - script: |
+              uv run python -m py_compile agents/agent_definition.py agents/scripts/deploy-agent.py
+              uv run python agents/scripts/deploy-agent.py --all --dry-run
+            displayName: Validate deploy scripts and agent configs
+            env:
+              UV_CACHE_DIR: "$(uvCacheDir)"
+              UV_LINK_MODE: copy
+              AGENT_VERSION: "$(Build.BuildNumber)"
+              GIT_SHA: "$(Build.SourceVersion)"
+
+          - script: |
+              uv run pytest --junitxml="$(Common.TestResultsDirectory)/pytest.xml"
+            displayName: Run pytest
+            env:
+              UV_CACHE_DIR: "$(uvCacheDir)"
+              UV_LINK_MODE: copy
+
+          - task: PublishTestResults@2
+            displayName: Publish test results
+            condition: always()
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: "$(Common.TestResultsDirectory)/pytest.xml"
+              failTaskOnFailedTests: true
+
+  - stage: Deploy
+    displayName: Deploy Agents
+    dependsOn: Build
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: DeployFoundryAgents
+        displayName: Deploy Foundry Agents
+        environment: foundry-agents
+        pool:
+          vmImage: ubuntu-latest
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - checkout: self
+
+                - task: UsePythonVersion@0
+                  displayName: Use Python $(pythonVersion)
+                  inputs:
+                    versionSpec: "$(pythonVersion)"
+
+                - task: Cache@2
+                  displayName: Cache uv packages
+                  inputs:
+                    key: 'uv | "$(Agent.OS)" | uv.lock'
+                    restoreKeys: |
+                      uv | "$(Agent.OS)"
+                    path: "$(uvCacheDir)"
+
+                - script: |
+                    python -m pip install --upgrade pip uv
+                    uv sync --frozen --no-dev
+                  displayName: Install runtime dependencies
+                  workingDirectory: "$(Build.SourcesDirectory)"
+                  env:
+                    UV_CACHE_DIR: "$(uvCacheDir)"
+                    UV_LINK_MODE: copy
+
+                - ${{ if eq(parameters.deployAll, true) }}:
+                    - task: AzureCLI@2
+                      displayName: Deploy all agents
+                      inputs:
+                        azureSubscription: "$(azureServiceConnection)"
+                        scriptType: bash
+                        scriptLocation: inlineScript
+                        workingDirectory: "$(Build.SourcesDirectory)"
+                        inlineScript: |
+                          uv run python agents/scripts/deploy-agent.py --all
+                      env:
+                        AZURE_AI_PROJECT_ENDPOINT: "$(AZURE_AI_PROJECT_ENDPOINT)"
+                        AGENT_VERSION: "$(Build.BuildNumber)"
+                        GIT_SHA: "$(Build.SourceVersion)"
+                        UV_CACHE_DIR: "$(uvCacheDir)"
+                        UV_LINK_MODE: copy
+
+                - ${{ if eq(parameters.deployAll, false) }}:
+                    - task: AzureCLI@2
+                      displayName: Deploy selected agent
+                      inputs:
+                        azureSubscription: "$(azureServiceConnection)"
+                        scriptType: bash
+                        scriptLocation: inlineScript
+                        workingDirectory: "$(Build.SourcesDirectory)"
+                        inlineScript: |
+                          uv run python agents/scripts/deploy-agent.py --agent-name "${{ parameters.agentName }}"
+                      env:
+                        AZURE_AI_PROJECT_ENDPOINT: "$(AZURE_AI_PROJECT_ENDPOINT)"
+                        AGENT_VERSION: "$(Build.BuildNumber)"
+                        GIT_SHA: "$(Build.SourceVersion)"
+                        UV_CACHE_DIR: "$(uvCacheDir)"
+                        UV_LINK_MODE: copy

@@ -1,0 +1,12 @@
+{
+  "agent": {
+    "name": "neon-harbor",
+    "model": "gpt-4o-mini",
+    "instructions_file": "agents/neon-harbor/prompt.md",
+    "metadata": {
+      "environment": "dev",
+      "deployed_by": "ci-cd-pipeline",
+      "version": "will-be-set-by-pipeline"
+    }
+  }
+}

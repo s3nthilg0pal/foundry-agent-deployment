@@ -1,0 +1,12 @@
+{
+  "agent": {
+    "name": "lunar-forge",
+    "model": "gpt-4o-mini",
+    "instructions_file": "agents/lunar-forge/prompt.md",
+    "metadata": {
+      "environment": "dev",
+      "deployed_by": "ci-cd-pipeline",
+      "version": "will-be-set-by-pipeline"
+    }
+  }
+}

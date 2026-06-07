@@ -1,0 +1,12 @@
+{
+  "agent": {
+    "name": "copper-signal",
+    "model": "gpt-4o-mini",
+    "instructions_file": "agents/copper-signal/prompt.md",
+    "metadata": {
+      "environment": "dev",
+      "deployed_by": "ci-cd-pipeline",
+      "version": "will-be-set-by-pipeline"
+    }
+  }
+}
